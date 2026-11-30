@@ -89,6 +89,23 @@ Things we have decided to skip for now and must come back to. Each entry says wh
   - Until then, the retrieval eval verifies its load.
 - **When:** soon. If the cause is broader than the migrations, real memories could be stored wrong.
 
+### 10. Learner-lite: the real teacher run, training and acceptance
+
+- **Added:** 2026-11-30 (P9)
+- **What:** run `learner/` for real:
+  - the teacher pass and filter with a strong local model;
+  - QLoRA training on a free GPU notebook;
+  - the E2 teacher-vs-student acceptance (`learner/README.md`).
+- **Why deferred:** this machine (WSL, 4.9 GB RAM, no GPU) can't run the 4b teacher at a usable speed or train at all. The pipeline is built and tested with the fake LLM; a 2-document smoke run used the real `qwen3:1.7b` (DEVLOG 2026-11-30).
+- **When:** on a machine that runs the 4b model well (the collaborator's Mac), with a Colab/Kaggle GPU for step 5.
+
+### 11. Learner-lite: public dialogue datasets
+
+- **Added:** 2026-11-30 (P9)
+- **What:** PLAN.v2 §6 also lists public dialogue datasets as teacher input. Today's corpus is the synthetic generator plus the owner's own documents.
+- **Why deferred:** each dataset's licence must allow training a model that may be shared, and none has been checked yet.
+- **When:** if the synthetic corpus proves too narrow (the student does well on it but poorly on E2).
+
 ## Done
 
 (none yet)

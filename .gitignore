@@ -5,3 +5,6 @@ dist/
 .DS_Store
 # Personal eval data and any run over it never leave this machine (the repo is public).
 eval/private/
+# Learner (P9): generated corpora, teacher traces and datasets; private/ holds anything built from personal data.
+learner/data/
+learner/private/

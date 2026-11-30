@@ -857,3 +857,55 @@ They are merged into `v2-dev`.
 - PLAN.v2 §8 "done when: save + auto-recall in ChatGPT and Claude" is met at the extension/server boundary (the same messages those scripts send); the in-page part is the upstream code, unchanged.
 
 **In simple words:** your friend had already built the browser extension on the main branch, so I merged their work into ours instead of redoing it. That brought in the extension, the "supermem" name and logo, and a start script for Mac. All tests still pass. The extension now gives ChatGPT, Claude and the others the same tidy context block as our chat: your profile, the relevant memories with dates, and no private health or money facts unless you allow them. I tested connecting, saving and recalling with the real extension in a browser.
+
+## 2026-11-30: P9, Learner-lite pipeline (built; the real run is deferred)
+
+PLAN.v2 §6, built as a pipeline in `learner/` (runbook: `learner/README.md`). This machine (no GPU, 4.9 GB RAM) can't run the 4b teacher usefully or train, so the owner chose to build everything here, then run it on a stronger machine plus a free Colab/Kaggle GPU (DEFERRED #10).
+
+**Pipeline**
+
+1. **`corpus.ts`:** a synthetic corpus, deterministic per seed. 60 made-up people by default, each with a dated history covering the cases the P1 baseline found hard:
+   - suggestions the user ignored, and ones they accepted;
+   - hypotheticals and questions;
+   - relative dates;
+   - hearsay;
+   - job, rent and city changes, duplicates and extensions in notes;
+   - small talk.
+
+   Names and companies differ from `eval/data`. `--from-ns <space>` exports the owner's own documents to `learner/private/` (git-ignored).
+2. **`teach.ts`:** dreams the corpus through the real engine in a throwaway database (`supermem_learner`, or `LEARNER_DB`), one namespace per person, oldest first. Training inputs are therefore exactly what the model sees in use, neighbours included.
+   - New in the router (`server/src/llm.ts`): `LLM_TRACE_FILE` appends every successful structured call (cache hits too) as one JSON line: role, prompt, system, user, schema, output.
+3. **`filter.ts`:**
+   - **Extract:** the teacher's candidates go through the engine's own grounding (D2). Rejected ones are removed from the target, and relative dates come out resolved.
+   - **Self-consistency:** every extract/relate call is asked again at temperature 0.7. The example is kept only if all surviving facts (word overlap ≥ 0.6, or the same quote) or all relate decisions (op + target) appear in the second answer. An empty answer counts only if the second is empty too.
+4. **`export.ts`:**
+   - chat-format `train.jsonl` / `val.jsonl` (about 10% go to val, by input hash);
+   - the eval-overlap guard drops any example containing a 6+ word sentence from `eval/data`. It caught a real overlap: a corpus line identical to an extraction-set line ("Good call, I'll go with Postgres then"), now reworded; the default corpus has 0 overlaps.
+5. **`train.py`** (GPU notebook, not run here):
+   - unsloth QLoRA (r 16) on `unsloth/Qwen3-1.7B` by default (`--base` for 4B, Apache-2.0);
+   - the non-thinking chat template; loss on answers only;
+   - export of the LoRA adapter and GGUF Q4_K_M.
+6. **`accept.ts`:** compares teacher and student `eval:e2` runs against the plan's bar:
+   - relation accuracy ≥ 95% of the teacher's, a false-UPDATE rate no higher, and a faster run;
+   - optionally extraction F1 ≥ 95% and a forbidden-fact rate no higher.
+
+   It exits 1 on reject. Routing a passing student needs no new code: `LLM_MODEL_EXTRACT` / `LLM_MODEL_RELATE` already pick the model per role, and the pipeline-version change lets a re-dream rebuild memories with it.
+
+**Checks**
+
+- **Tests:** `server/test/learner.test.ts` (7), with the fake LLM as the teacher. It covers:
+  - the corpus: deterministic, has every case, no eval overlap;
+  - the trace hook, including cache hits;
+  - the extract filter (grounding removes a fact taken from the assistant's words, resolves "last week", drops on disagreement, keeps a correct empty answer);
+  - the relate filter;
+  - the export guard and format;
+  - the accept rules;
+  - the scripts end to end, as subprocesses.
+  - Server suite: 111 pass, 0 fail. The test uses its own learner database, so it can never wipe a real teacher run.
+- **Real model (smoke):** the pipeline ran on 2 synthetic documents with `qwen3:1.7b`.
+  - Teach: 216 s, 0 failed, 5 calls traced.
+  - Filter: kept 1 of 2 extract examples. The dropped one was the small model copying "User: My daughter Noor has her school play next Friday…" verbatim; its second answer disagreed.
+  - Export: a valid dataset.
+- **Not done:** a real-size teacher run, training, the student's acceptance (DEFERRED #10); public dialogue datasets (DEFERRED #11, licences unchecked).
+
+**In simple words:** the plan is to train our own small AI model that's fast at the two jobs that matter most: pulling facts out of chats, and deciding whether a new fact replaces an old one. It learns from a bigger model's answers, but only the answers that pass our checks. I built every step and tested it, and ran a tiny version with the real model here. The heavy parts can't run on this computer: running the big teacher model needs your friend's Mac, and training needs a free Google Colab or Kaggle GPU. `learner/README.md` has the exact commands. The new model is only switched on if it scores almost as well as the teacher while being faster.

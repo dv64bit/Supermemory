@@ -2,7 +2,7 @@
 // LLM_BASE_URL at a fake). Per call: a role (picks the model), a versioned prompt file, a JSON schema that is both sent
 // as structured output and turned into a Zod validator, one repair retry, the response cache, and an `llm_calls` row.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { sql } from "./db";
 import { redact } from "./guard";
@@ -87,6 +87,16 @@ async function log(row: {
 export class LlmError extends Error {}
 
 /**
+ * LLM_TRACE_FILE: append every successful structured call (cache hits too) as one JSON line, exactly as the model saw
+ * it. The learner (learner/) turns these into training examples, so they match what the student sees in use.
+ */
+export type TraceRecord = { role: Role; promptName: string; promptVersion: string; model: string; system: string; user: string; schema: Schema; output: unknown };
+function trace(rec: TraceRecord) {
+  const file = process.env.LLM_TRACE_FILE;
+  if (file) appendFileSync(file, `${JSON.stringify(rec)}\n`);
+}
+
+/**
  * Structured call: `input` is JSON-encoded as the user message, `promptName` is the system prompt file.
  * Invalid JSON or a schema mismatch gets one repair turn; after that the call fails and the raw output is logged.
  */
@@ -102,6 +112,7 @@ export async function call<T>(role: Role, promptName: string, input: unknown, sc
     const [hit] = await sql`select response from llm_cache where key = ${key}`;
     if (hit) {
       await log({ role, model, promptVersion: p.version, inputHash, usage: null, latencyMs: performance.now() - started, cached: true, ok: true, attempts: 0 });
+      trace({ role, promptName, promptVersion: p.version, model, system: p.text, user, schema, output: hit.response });
       return hit.response as T;
     }
   }
@@ -141,6 +152,7 @@ export async function call<T>(role: Role, promptName: string, input: unknown, sc
     }
     if (cacheOn()) await sql`insert into llm_cache (key, role, response) values (${key}, ${role}, ${parsed as object}) on conflict do nothing`;
     await log({ role, model, promptVersion: p.version, inputHash, usage, latencyMs: performance.now() - started, cached: false, ok: true, attempts: attempt });
+    trace({ role, promptName, promptVersion: p.version, model, system: p.text, user, schema, output: parsed });
     return parsed as T;
   }
   await log({ role, model, promptVersion: p.version, inputHash, usage, latencyMs: performance.now() - started, cached: false, ok: false, attempts: 2, error, raw });
